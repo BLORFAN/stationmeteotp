@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Dashboard Dr. A. BLORFAN</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; text-align: center; }
+        .header { background: #2c3e50; color: white; padding: 15px; border-bottom: 5px solid #e67e22; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; padding: 20px; }
+        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        .val { font-size: 2.5em; font-weight: bold; color: #e67e22; }
+        button { padding: 15px 25px; font-size: 1em; cursor: pointer; border: none; border-radius: 5px; background: #27ae60; color: white; margin: 10px; }
+        button:hover { background: #219150; }
+        footer { margin-top: 40px; font-weight: bold; color: #2c3e50; font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Station Météo Haute Précision - STI2D</h1>
+    <p id="rtc-display">En attente de connexion...</p>
+</div>
+
+<button onclick="connectSerial()">🔌 CONNECTER & SYNCHRO HEURE PC</button>
+<button style="background:#2980b9" onclick="exportExcel()">📊 EXPORTER DONNÉES EXCEL</button>
+
+<div class="grid">
+    <div class="card"><h3>🌡 Température</h3><div class="val" id="vT">-- °C</div><canvas id="cT"></canvas></div>
+    <div class="card"><h3>💧 Humidité</h3><div class="val" id="vH">-- %</div><canvas id="cH"></canvas></div>
+    <div class="card"><h3>🌬 Vent</h3><div class="val" id="vV">-- km/h</div><div id="vD">Dir: --</div><canvas id="cV"></canvas></div>
+    <div class="card"><h3>🌧 Pluviométrie</h3><div class="val" id="vP">-- mm</div><canvas id="cP"></canvas></div>
+</div>
+
+<footer>Dr.A.BLORFAN 2026</footer>
+
+<script>
+let port, reader, log = [];
+const charts = {};
+
+function setupChart(id, label, color) {
+    return new Chart(document.getElementById(id), {
+        type: 'line',
+        data: { labels: [], datasets: [{ label: label, data: [], borderColor: color, fill: false, tension: 0.3 }] },
+        options: { responsive: true }
+    });
+}
+
+const chartT = setupChart('cT', 'Temp (°C)', '#e74c3c');
+const chartH = setupChart('cH', 'Hum (%)', '#3498db');
+const chartV = setupChart('cV', 'Vent (km/h)', '#9b59b6');
+const chartP = setupChart('cP', 'Pluie (mm)', '#2ecc71');
+
+async function connectSerial() {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 9600 });
+
+    // --- SYNCHRONISATION DE L'HEURE PC VERS ARDUINO ---
+    const n = new Date();
+    const cmd = `SET_TIME:${n.getFullYear()},${(n.getMonth()+1).toString().padStart(2,'0')},${n.getDate().toString().padStart(2,'0')},${n.getHours().toString().padStart(2,'0')},${n.getMinutes().toString().padStart(2,'0')},${n.getSeconds().toString().padStart(2,'0')}\n`;
+    const writer = port.writable.getWriter();
+    await writer.write(new TextEncoder().encode(cmd));
+    writer.releaseLock();
+
+    const decoder = new TextDecoderStream();
+    port.readable.pipeTo(decoder.writable);
+    reader = decoder.readable.getReader();
+    read();
+}
+
+async function read() {
+    let buf = "";
+    while(true) {
+        const {value} = await reader.read();
+        buf += value;
+        if(buf.includes("\n")) {
+            const lines = buf.split("\n");
+            processLine(lines[0]);
+            buf = lines[1];
+        }
+    }
+}
+
+function processLine(line) {
+    const d = line.split(';');
+    if(d.length < 8) return;
+
+    // Affichage texte
+    document.getElementById('rtc-display').innerText = "Heure Station : " + d[0] + " " + d[1];
+    document.getElementById('vT').innerText = d[2] + " °C";
+    document.getElementById('vH').innerText = d[3] + " %";
+    document.getElementById('vV').innerText = d[4] + " km/h";
+    document.getElementById('vD').innerText = "Direction: " + d[6] + " (" + d[5] + "°)";
+    document.getElementById('vP').innerText = d[7] + " mm";
+
+    // Graphiques
+    updateChart(chartT, d[1], d[2]);
+    updateChart(chartH, d[1], d[3]);
+    updateChart(chartV, d[1], d[4]);
+    updateChart(chartP, d[1], d[7]);
+
+    // Archive pour Excel
+    log.push({Date: d[0], Heure: d[1], Temp: d[2], Hum: d[3], Vent: d[4], Dir: d[6], Pluie: d[7]});
+}
+
+function updateChart(c, l, v) {
+    c.data.labels.push(l);
+    c.data.datasets[0].data.push(v);
+    if(c.data.labels.length > 20) { c.data.labels.shift(); c.data.datasets[0].data.shift(); }
+    c.update();
+}
+
+function exportExcel() {
+    const ws = XLSX.utils.json_to_sheet(log);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Relevés Météo");
+    XLSX.writeFile(wb, "Rapport_Blorfan_2026.xlsx");
+}
+</script>
+</body>
+</html>
